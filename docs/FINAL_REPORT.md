@@ -52,7 +52,7 @@ Date of Submission: 2026-11-28
 | Vercel Frontend | *https://smart-lm-system.vercel.app* |
 | Vercel API | *https://smart-lm-system.vercel.app/api* |
 | Live API Docs | *https://smart-lm-system.vercel.app/api/docs* |
-| Video Demo | *[Paste video demo link]* |
+| Video Demo | *https://drive.google.com/drive/folders/1vagXCYa16YBuHwpMASk1CzyWo3sg7D8G?usp=sharing* |
 
 *Table 1: Project links (test account user IDs and passwords are provided in the final report submission PDF).*
 
