@@ -15,12 +15,13 @@ import { Admin } from './pages/Admin/Users'
 import { StaffHome } from './pages/Stuff/Home'
 import { AdminHome } from './pages/Admin/Home'
 import { MemberHome } from './pages/Member/Home'
+import { GroupsPage } from './pages/Groups'
 import { getCurrentProfile, hasAuthToken, logout } from './services/api'
 import { supabase, isPasswordRecoveryUrl } from './services/supabase'
 import type { Profile as ProfileData, Route } from './types'
 import { StateMessage } from './components/ui/StateMessage'
 
-const paths: Route[] = ['/', '/home', '/books', '/books/detail', '/books/add', '/books/edit', '/profile', '/borrow', '/return', '/login', '/register', '/forgot-password', '/reset-password', '/staff', '/admin', '/admin/users']
+const paths: Route[] = ['/', '/home', '/books', '/books/detail', '/books/add', '/books/edit', '/profile', '/borrow', '/return', '/groups', '/login', '/register', '/forgot-password', '/reset-password', '/staff', '/admin', '/admin/users']
 
 function getPath(): Route {
   if (isPasswordRecoveryUrl()) return '/home'
@@ -75,6 +76,15 @@ function App() {
   }, [])
 
   useEffect(() => {
+    const handleAuthExpired = () => {
+      setProfile(null)
+      navigate('/login')
+    }
+    window.addEventListener('lms:auth-expired', handleAuthExpired)
+    return () => window.removeEventListener('lms:auth-expired', handleAuthExpired)
+  }, [])
+
+  useEffect(() => {
     if (!hasAuthToken()) {
       return
     }
@@ -95,7 +105,7 @@ function App() {
 
   if (authLoading) return <div className="app-shell"><StateMessage loading title="Checking your session..." text="Just a moment." /></div>
 
-  const requiresAuth = ['/', '/books', '/books/detail', '/books/add', '/books/edit', '/profile', '/borrow', '/return', '/staff', '/admin', '/admin/users'].includes(path)
+  const requiresAuth = ['/', '/books', '/books/detail', '/books/add', '/books/edit', '/profile', '/borrow', '/return', '/groups', '/staff', '/admin', '/admin/users'].includes(path)
   const canManageBooks = profile?.role === 'librarian' || profile?.role === 'admin'
 
 
@@ -119,6 +129,7 @@ function App() {
       : path === '/books/add' && canManageBooks ? <AddBook onNavigate={navigate} />
         : path === '/books/edit' && canManageBooks ? <EditBook onNavigate={navigate} />
         : path === '/profile' && profile ? <Profile profile={profile} onNavigate={navigate} onProfileUpdated={setProfile} onLogout={handleLogout} />
+        : path === '/groups' && profile ? <GroupsPage profile={profile} onNavigate={navigate} />
         : path === '/borrow' && profile?.role === 'member' ? <BorrowBook onNavigate={navigate} profile={profile} />
           : path === '/return' ? <ReturnBook onNavigate={navigate} profile={profile} />
             : path === '/admin/users' && profile?.role === 'admin' ? <Admin onNavigate={navigate} />

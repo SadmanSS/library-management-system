@@ -78,6 +78,11 @@ needed):
 
 ```text
 DATABASE_URL
+JWT_SECRET
+PASSWORD_PEPPER
+ACCESS_TOKEN_EXPIRE_MINUTES
+REFRESH_TOKEN_EXPIRE_DAYS
+CORS_ORIGINS
 SUPABASE_URL
 SUPABASE_ANON_KEY
 SUPABASE_SERVICE_ROLE_KEY
@@ -155,6 +160,13 @@ Frontend: <http://localhost:5173>
 
 The Vercel frontend includes an SPA fallback so direct visits and browser
 reloads on routes such as `/books` continue to load the React application.
+
+## 4. Live Deployment
+
+- **Frontend (Vercel):** <https://smart-lm-system.vercel.app>
+- **Backend API:** <https://smart-lm-system.vercel.app/api>
+- **API Docs (Swagger):** <https://smart-lm-system.vercel.app/docs>
+- **Final Report:** [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md)
 
 ## Troubleshooting
 
