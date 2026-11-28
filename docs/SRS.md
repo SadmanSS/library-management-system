@@ -2,40 +2,36 @@
 
 | Field | Value |
 |---|---|
-| Product | Library Management System |
+| Product | Library Management System — ParadiseBookHub |
 | Version | MVP + Beta + Future Phase |
-| Status | Draft baseline |
+| Status | Implemented (MVP + Beta) |
 | Related documents | `PRD.md`, `TDD.md` |
 
-This document defines observable system behavior and how it will be checked. Requirements are grouped by release so the MVP remains small while the Beta adds secure multi-user workflows.
+This document specifies observable system behavior, functional and non-functional requirements, use cases, permission matrices, and acceptance criteria.
 
 ## 1. Introduction
 
 ### 1.1 Purpose
 
-Specify the requirements for catalogue and circulation management first, then authenticated member service, roles, administrative tools, and a possible future payment feature.
+Specify the requirements for the Library Management System covering catalogue and borrowing workflows, JWT authentication and session management, centralized RBAC, collaborative Reading Groups, and the Admin Control Center.
 
 ### 1.2 Scope by release
 
 | Release | Scope |
 |---|---|
-| MVP | Books, copies, member records, issue/return, due dates, overdue list, REST API, and basic React interface. Development/demo use; authentication is not yet complete. |
-| Beta | Authentication, RBAC, private member data, borrow requests, staff workflows, admin controls, deployment, and security hardening. |
-| Future Phase | Optional fine records and online payments for approved charges. No payment processing in MVP or Beta. |
+| MVP | Books, copy counts, borrowing/return, REST API, and React UI. |
+| Beta | Argon2+pepper auth, short-lived JWTs, httpOnly refresh cookies, password change, brute-force lockout, centralized RBAC, Reading Groups with fine-grained permissions, Admin dashboard (stats, users, bans, moderation, audit logs, security view, CSV exports), and Vercel deployment. |
+| Future Phase | Optional fine records and hosted online payments. |
 
 ### 1.3 Definitions
 
 | Term | Meaning |
 |---|---|
-| Book | A catalogue record describing a title/work. |
-| Book copy | One physical copy of a book that can be issued independently. |
-| Loan | A record that a copy has been issued to a member and has a due date. |
-| Borrow request | A Member's request to borrow a book; available in Beta. |
-| RBAC | Role-Based Access Control: permissions depend on the user's role. |
-| Member subtype | Student or Teacher classification within the Member role. |
-| Overdue loan | An active loan whose due date has passed. |
-| Fine record | An optional record of a charge imposed by library policy; Future Phase unless policy says otherwise. |
-| Payment transaction | Provider-confirmed money transaction for a charge; Future Phase only. |
+| Book | A catalogue record with title, author, ISBN, category, description, cover image, `total_copies`, and `available_copies`. |
+| Borrowing | A loan record linking a book and user with `borrowed_at`, `due_date`, `return_date`, and `status` (`active` or `returned`). |
+| Reading Group | A collaborative group owned by a user, containing shared book items and members with `can_create`, `can_update`, and `can_assign` permissions. |
+| RBAC | Role-Based Access Control enforced via centralized permission constants and dependencies. |
+| Audit Log | Server-side record of security and administrative events with actor, IP, browser, and timestamp. |
 
 ## 2. Overall description
 
@@ -43,255 +39,181 @@ Specify the requirements for catalogue and circulation management first, then au
 
 ```mermaid
 flowchart LR
-    Browser[User browser] --> UI[React + TypeScript frontend]
-    UI --> API[FastAPI REST API]
-    API --> Service[Validation and library rules]
-    Service --> DB[(Relational database)]
-    API --> Docs[OpenAPI / interactive API docs]
+    Browser[User Browser] --> UI[React + TypeScript Frontend]
+    UI -->|HTTPS / JSON + httpOnly Cookie| API[FastAPI REST API]
+    API --> Auth[JWT & Centralized RBAC]
+    Auth --> Service[Business & Audit Services]
+    Service --> DB[(PostgreSQL Database)]
+    Service --> Storage[(Supabase Object Storage)]
 ```
 
-The browser communicates with the backend API. The backend is responsible for validation, circulation rules, authentication, authorization, and database changes. The frontend must not be treated as the security boundary.
+The backend is the sole security boundary. All authentication, permission checks, ownership validation, and audit logging are enforced server-side.
 
 ### 2.2 User classes and roles
 
-| Role | Release | Main permissions |
-|---|---|---|
-| Unauthenticated development operator | MVP | Can use local demo screens/API; not suitable for public production access |
-| Member | Beta | Browse books, submit/cancel eligible requests, view own profile and loan history |
-| Librarian | Beta | Manage catalogue and copies, review requests, issue/return books, view overdue records |
-| Admin | Beta | Manage accounts and roles, configure borrowing rules, view operational reports |
-
-Student and Teacher are Member subtypes. They may have different limits when configured, but they do not get separate top-level roles.
-
-### 2.3 Constraints and assumptions
-
-- Backend routes use a consistent `/api` prefix and JSON request/response bodies.
-- The database technology is finalized in the TDD; the production database must support persistent records and relational constraints.
-- MVP is a local/demo baseline and does not have complete account authorization.
-- The Beta must enforce permissions in the API on every protected request.
-- Payment-provider behavior and fine rules are not requirements for MVP or Beta.
+| Role | Main permissions |
+|---|---|
+| `member` | Browse catalogue, borrow/return own books, manage own profile/password/sessions, create and participate in Reading Groups |
+| `librarian` | All `member` capabilities plus create/update/delete books (with covers) and view/return all borrowings |
+| `admin` | Full access: all `librarian` capabilities plus Admin Control Center (stats, user management, roles, bans, moderation, audit logs, security view, CSV exports) |
 
 ## 3. Functional requirements
 
-### 3.1 Catalogue and copies — MVP
+### 3.1 Catalogue and borrowing — MVP
 
 | ID | Requirement | Priority |
 |---|---|---|
-| FR-01 | The system shall create a book record with required title and optional author, ISBN/identifier, publisher, category, and description. | Must |
-| FR-02 | The system shall list and view book records and allow search by title, author, or identifier when search is implemented. | Must |
-| FR-03 | The system shall update catalogue metadata and archive a record without destroying historical loan references. | Must |
-| FR-04 | The system shall create and view individual copies with unique copy codes. | Must |
-| FR-05 | The system shall track copy status, including Available, On Loan, and Unavailable/Maintenance. | Must |
-| FR-06 | The system shall prevent an unavailable or already loaned copy from being issued. | Must |
+| FR-01 | The system shall create, list, view, update, and delete book records with unique ISBN validation and optional cover image uploads. | Must |
+| FR-02 | The system shall ensure `0 <= available_copies <= total_copies` via database constraints and atomic transactions. | Must |
+| FR-03 | The system shall create a borrowing record for an available book, decrementing `available_copies` atomically, and return `409 Conflict` if no copies are available. | Must |
+| FR-04 | The system shall record book returns atomically, setting `return_date`, changing `status` to `returned`, and incrementing `available_copies`. | Must |
+| FR-05 | The API shall expose `/api/health/database` and interactive OpenAPI documentation (`/api/docs`, `/docs`). | Should |
 
-### 3.2 Members and circulation — MVP
-
-| ID | Requirement | Priority |
-|---|---|---|
-| FR-07 | The system shall create, view, update, and deactivate a Member record with member subtype Student or Teacher. | Must |
-| FR-08 | The system shall issue an available copy to an active member and store issue date, due date, copy, member, and loan status. | Must |
-| FR-09 | The system shall record a return, store the return date, close the loan, and update copy status. | Must |
-| FR-10 | The system shall list active, returned, and overdue loans. | Must |
-| FR-11 | An active loan shall be considered overdue when its due date has passed and it has not been returned. | Must |
-| FR-12 | The API shall validate input and use consistent status codes and error messages for invalid or missing data. | Must |
-| FR-13 | The API shall expose a health endpoint and interactive API documentation. | Should |
-
-### 3.3 Authentication and profile — Beta
+### 3.2 Authentication, JWT, and sessions — Beta
 
 | ID | Requirement | Priority |
 |---|---|---|
-| FR-14 | The system shall authenticate a registered account before granting access to protected functions. | Must |
-| FR-15 | The system shall support logout and invalidate or expire the session according to the selected authentication design. | Must |
-| FR-16 | The system shall associate a Member account with the correct Member profile. | Must |
-| FR-17 | A Member shall be able to view their own profile, current loans, due dates, and borrowing history. | Must |
-| FR-18 | The system shall prevent a Member from reading or modifying another Member's private records. | Must |
+| FR-06 | The system shall hash user passwords using Argon2 with a server-side `PASSWORD_PEPPER` environment variable. | Must |
+| FR-07 | The system shall issue signed HS256 JWT access tokens with a lifetime of ≤ 15 minutes containing `sub` (user ID), `role`, and `sid` (session ID). | Must |
+| FR-08 | The system shall reject missing, invalid, tampered, expired, or revoked tokens with `401 Unauthorized`. | Must |
+| FR-09 | The system shall issue an `httpOnly` refresh cookie backed by a SHA-256 hashed server-side `user_sessions` record and rotate it on `/api/auth/refresh`. | Must |
+| FR-10 | Users shall be able to list active sessions, revoke an individual session (`DELETE /api/auth/me/sessions/{id}`), or log out (`local`, `others`, `global`). | Must |
+| FR-11 | The frontend shall automatically attempt token refresh on `401` and log out cleanly if refresh fails, without flashing guest content while restoring the session. | Must |
+| FR-12 | Users shall be able to update their profile (`full_name`, `phone`, `avatar_url`) and change their password (requiring current password, validating strength, revoking other sessions, and logging failed attempts). | Must |
+| FR-13 | The system shall lock an account temporarily (`429 Too Many Requests`) after 5 consecutive failed login attempts. | Should |
 
-### 3.4 Role-based access and requests — Beta
-
-| ID | Requirement | Priority |
-|---|---|---|
-| FR-19 | The system shall implement exactly three top-level roles: Member, Librarian, and Admin. | Must |
-| FR-20 | The backend shall authorize each protected endpoint based on role, ownership, and workflow state. | Must |
-| FR-21 | A Member shall be able to submit and cancel an eligible pending borrow request. | Must |
-| FR-22 | A Librarian shall be able to approve or reject a pending request and record the decision. | Must |
-| FR-23 | A Librarian shall be able to issue and return books and manage copy status. | Must |
-| FR-24 | An Admin shall be able to create/deactivate accounts and assign permitted roles. | Must |
-| FR-25 | An Admin shall be able to configure borrowing limits and loan duration after the policy values are confirmed. | Should |
-| FR-26 | Authorized staff shall be able to view basic inventory, active loan, return, and overdue summaries. | Should |
-| FR-27 | The system shall record the actor and timestamp for important actions such as issue, return, role change, and request decision. | Should |
-
-### 3.5 Future Phase — fine and payment records
+### 3.3 RBAC, ownership, and Reading Groups — Beta
 
 | ID | Requirement | Priority |
 |---|---|---|
-| FR-28 | If an approved fine policy is adopted, the system may record the fine amount, reason, related loan, and manual adjustment history. | Future |
-| FR-29 | If online payments are enabled, the system shall redirect the Member to a trusted hosted payment provider for an approved outstanding charge. | Future |
-| FR-30 | The system shall mark a transaction as successful only after verifying a trusted provider callback or server-side status check. | Future |
-| FR-31 | The system shall record transaction reference, amount, currency, status, and timestamps and provide a confirmation/receipt. | Future |
-| FR-32 | The system shall not store raw card numbers, card security codes, banking passwords, or provider secrets in the frontend or source repository. | Future |
-| FR-33 | Duplicate or repeated provider callbacks shall not create duplicate successful payment records. | Future |
+| FR-14 | Roles (`member`, `librarian`, `admin`) shall be stored in PostgreSQL and enforced via one reusable RBAC module (`backend/rbac.py`) with permission constants. | Must |
+| FR-15 | Members shall only read and return their own borrowing records; accessing another user's record shall return `403 Forbidden`. | Must |
+| FR-16 | An admin shall not be allowed to change their own role (`400`) or ban another admin (`400`). | Must |
+| FR-17 | A banned user shall be rejected on their very next API request (`403 Forbidden`) and all active sessions revoked upon ban. | Must |
+| FR-18 | Users shall be able to create Reading Groups, and group owners shall be able to rename, delete, and add/update/remove members with per-member `can_create`, `can_update`, and `can_assign` flags. | Must |
+| FR-19 | Non-owner group members shall only perform actions (`create`, `update`, `assign`) explicitly granted to them; owner-only actions shall return `403 Forbidden`. | Must |
 
-### 3.6 Validation rules
+### 3.4 Admin dashboard, audit log, and exports — Beta
 
-| Field | Rule | Release |
+| ID | Requirement | Priority |
 |---|---|---|
-| Book title | Required; trimmed; 1–200 characters | MVP |
-| Book identifier | Unique when supplied | MVP |
-| Copy code | Required and unique | MVP |
-| Member name | Required; trimmed; 1–100 characters | MVP |
-| Member subtype | `student` or `teacher` | MVP |
-| Due date | Valid date; cannot precede issue date | MVP |
-| Return | Only an active loan may be returned | MVP |
-| Account email | Valid, normalized, and unique | Beta |
-| Password | Must meet the policy defined by the authentication design | Beta |
-| Role | `member`, `librarian`, or `admin` only | Beta |
-| Payment amount | Positive decimal using a defined currency and precision | Future |
+| FR-20 | Admins shall view overview statistics: total users, banned users, total books, total borrowings, total groups, and 7-day counts. | Must |
+| FR-21 | Admins shall search, filter (by role and active/banned status), and paginate users, and inspect a user's detail view (records, groups, active sessions, recent activity). | Must |
+| FR-22 | Admins shall change roles, ban/unban users with a reason, bulk ban/unban users, and revoke a user's active sessions. | Must |
+| FR-23 | Admins shall list books and groups with search filters and delete one or many records/groups. | Must |
+| FR-24 | The system shall record audit events (`login`, `failed_login`, `logout`, `password_change`, `role_change`, `ban`, `unban`, `delete`, `export`) with actor, IP, browser, details, and timestamp, searchable and filterable by admins. | Must |
+| FR-25 | Admins shall view a Security Summary of failed logins grouped by IP address and by account, and export filtered CSVs for users, records, and activity. | Must |
 
-## 4. Permission matrix — Beta
+## 4. Use cases
+
+### UC-01 — User Registration & Login
+- **Actor:** Guest / Registered User
+- **Preconditions:** Valid email and password (≥ 8 chars, letters + numbers).
+- **Main Flow:**
+  1. User submits credentials on `/login` or `/register`.
+  2. Backend validates input, checks lockout status, verifies or hashes password with Argon2 + `PASSWORD_PEPPER`.
+  3. Backend creates a `UserSessionRecord`, sets the `httpOnly` `lms_refresh_token` cookie, returns a short-lived JWT access token, and records a `login` (or `register`) audit event.
+  4. Frontend stores the access token and loads `/api/auth/me`.
+- **Alternative / Error Flows:**
+  - Wrong password: increments `failed_login_attempts`, logs `failed_login`, returns `401`. After 5 failures, locks account for 5 minutes and returns `429`.
+  - Banned account: logs `failed_login` and returns `403` with ban reason.
+
+### UC-02 — Automatic Token Refresh & Session Revocation
+- **Actor:** Authenticated User
+- **Preconditions:** User holds an active session with an `httpOnly` refresh cookie.
+- **Main Flow:**
+  1. When an API call receives `401`, the frontend calls `POST /api/auth/refresh` with credentials.
+  2. Backend validates the hashed refresh token, rotates it, updates `last_active_at`, sets a new cookie, and returns a new 15-minute access token.
+  3. Frontend retries the original request transparently.
+  4. On `/profile`, the user views active sessions and can revoke any individual device (`DELETE /api/auth/me/sessions/{id}`) or log out (`local`, `others`, `global`).
+- **Alternative / Error Flows:**
+  - Revoked or expired refresh token: returns `401`; frontend clears local token and redirects to `/login`.
+
+### UC-03 — Authenticated Password Change
+- **Actor:** Authenticated User
+- **Preconditions:** User is logged in on `/profile`.
+- **Main Flow:**
+  1. User enters current password, new password, and confirmation.
+  2. Backend verifies current password with Argon2 + pepper, validates new password strength, updates `password_hash`, revokes all *other* active sessions, and logs `password_change`.
+- **Alternative / Error Flows:**
+  - Incorrect current password: logs `failed_login` event and returns `400`.
+
+### UC-04 — Borrow and Return a Book
+- **Actor:** Member (borrow/return own) / Librarian or Admin (manage returns)
+- **Preconditions:** Authenticated user; book exists with `available_copies > 0`.
+- **Main Flow:**
+  1. Member submits a borrow request on `/borrow`.
+  2. Backend locks the book row, decrements `available_copies`, and creates an `active` borrowing tied to `profile.auth_user_id`.
+  3. When returned via `POST /api/borrowings/{id}/return`, backend verifies ownership (or librarian/admin role), sets `return_date`, marks `returned`, and increments `available_copies`.
+- **Alternative / Error Flows:**
+  - Member tries to view or return another member's borrowing: returns `403 Forbidden`.
+  - No copies available or already returned: returns `409 Conflict`.
+
+### UC-05 — Shared Reading Group Collaboration
+- **Actor:** Group Owner & Group Members
+- **Preconditions:** Users are authenticated.
+- **Main Flow:**
+  1. Owner creates a group (`POST /api/groups`) and adds members by email with `can_create`, `can_update`, and `can_assign` permissions.
+  2. Members with `can_create` add books to the group's shared reading list.
+  3. Members with `can_update` update notes or reading status (`to_read`, `reading`, `completed`).
+  4. Members with `can_assign` assign a book item to a group member.
+  5. Only the owner can rename, delete the group, or modify/remove members.
+- **Alternative / Error Flows:**
+  - Member without the required permission (or non-member) attempts an action: returns `403 Forbidden`.
+
+### UC-06 — Admin User Management & Banning
+- **Actor:** Admin
+- **Preconditions:** Authenticated user with `admin` role.
+- **Main Flow:**
+  1. Admin opens `/admin/users`, searches by name/email, filters by role/status, and paginates results.
+  2. Admin inspects a user's detail view (borrowings, groups, sessions, recent activity).
+  3. Admin changes a user's role, revokes their sessions, or bans/unbans (single or bulk) with a reason.
+  4. All actions are recorded in `audit_logs`; banning immediately revokes active sessions and blocks future requests.
+- **Alternative / Error Flows:**
+  - Admin tries to change own role or ban another admin: returns `400 Bad Request`.
+
+### UC-07 — Admin Content Moderation & CSV Export
+- **Actor:** Admin
+- **Preconditions:** Authenticated user with `admin` role.
+- **Main Flow:**
+  1. Admin switches to the **Content Moderation** tab, filters books/groups, and deletes single or bulk items.
+  2. Admin clicks **Export CSV** on Users, Content Moderation, or Audit Log tabs; backend streams a filtered CSV and logs an `export` audit event.
+
+### UC-08 — Audit Log & Security Monitoring
+- **Actor:** Admin
+- **Preconditions:** Authenticated user with `admin` role.
+- **Main Flow:**
+  1. Admin opens the **Audit Log** tab to search/filter events by type, email, IP, or details.
+  2. Admin opens the **Security View** tab to inspect failed login counts grouped by IP address and by account.
+
+## 5. Permission matrix
 
 | Action | Member | Librarian | Admin |
 |---|---:|---:|---:|
-| Browse catalogue and availability | Yes | Yes | Yes |
-| View own profile and loans | Yes | N/A | N/A |
-| View another member's private profile/history | No | Only when needed for library operations | Administrative need only; audited |
-| Submit/cancel own eligible request | Yes | No | No by default |
-| Create/update/archive book catalogue | No | Yes | Yes |
-| Manage physical copies | No | Yes | Yes |
-| Approve/reject borrow requests | No | Yes | Yes, if policy permits |
-| Issue and return copies | No | Yes | Yes, if policy permits |
-| View operational overdue/inventory reports | Own overdue records only | Yes | Yes |
-| Create/deactivate accounts and assign roles | No | No | Yes |
-| Change borrowing policy | No | No | Yes |
-| Record or settle future fine records | No by default | If authorized by policy | Yes |
-| View payment provider details or secrets | No | No | No; secrets remain in server configuration |
-
-All permissions must be enforced by the backend. Hiding a control in React is not sufficient.
-
-## 5. Circulation workflow and states
-
-```mermaid
-flowchart TD
-    A[Check member and copy] --> B{Member active and copy available?}
-    B -- No --> C[Reject issue and explain why]
-    B -- Yes --> D[Create active loan with issue and due dates]
-    D --> E[Copy status: On Loan]
-    E --> F[Member returns book]
-    F --> G[Librarian records return]
-    G --> H[Close loan and record return date]
-    H --> I{Copy in good condition?}
-    I -- Yes --> J[Copy status: Available]
-    I -- No --> K[Copy status: Maintenance]
-    E --> L{Due date passed and not returned?}
-    L -- Yes --> M[Show as overdue]
-```
-
-Suggested states:
-
-| Entity | States |
-|---|---|
-| Book copy | Available, On Loan, Unavailable, Maintenance |
-| Borrow request (Beta) | Pending, Approved, Rejected, Cancelled, Fulfilled |
-| Loan | Active, Returned, Lost (if loss handling is approved) |
-| Payment transaction (Future) | Pending, Succeeded, Failed, Cancelled, Refunded (if refunds are supported) |
-
-Overdue is a condition of an active loan, not a replacement for the loan's status.
+| Browse catalogue | Yes | Yes | Yes |
+| Borrow book & view/return own borrowings | Yes | Yes | Yes |
+| View/return all borrowings | No | Yes | Yes |
+| Create/update/delete books | No | Yes | Yes |
+| Manage own profile, password & sessions | Yes | Yes | Yes |
+| Create/join Reading Groups (owner/member permissions) | Yes | Yes | Yes |
+| Access Admin Dashboard, ban/unban, moderate, audit, export CSV | No | No | Yes |
 
 ## 6. Non-functional requirements
 
-| ID | Category | Requirement | Release |
-|---|---|---|---|
-| NFR-01 | Usability | Forms show clear validation, loading, empty, success, and error states. | MVP |
-| NFR-02 | Integrity | A physical copy cannot have two active loans at the same time. | MVP |
-| NFR-03 | Persistence | Core records survive application restarts and redeploys in the deployed configuration. | MVP local tests; Beta deployment |
-| NFR-04 | Maintainability | UI, API routes, business logic, and data-access code are separated. | MVP |
-| NFR-05 | API usability | API routes have request/response schemas and interactive docs. | MVP |
-| NFR-06 | Security | Protected endpoints enforce authentication and authorization server-side. | Beta |
-| NFR-07 | Privacy | Members cannot access another Member's personal records. | Beta |
-| NFR-08 | Credential security | Passwords are hashed; secrets are kept in environment configuration and never committed. | Beta |
-| NFR-09 | Error handling | Errors do not expose stack traces, secrets, or unnecessary personal data. | Beta |
-| NFR-10 | Auditability | Important circulation and admin actions can be traced to an actor and timestamp. | Beta |
-| NFR-11 | Performance | For expected initial usage, common catalogue and loan queries should normally complete within about one second, excluding deployment cold starts. | Beta target |
-| NFR-12 | Payment safety | Payment provider secrets and raw payment credentials are never stored by the LMS. | Future |
-| NFR-13 | Payment integrity | Payment status is verified server-side and repeated callbacks are handled idempotently. | Future |
+| ID | Category | Requirement |
+|---|---|---|
+| NFR-01 | Security | All protected endpoints verify JWT signature, expiry, session revocation, and non-banned status server-side. |
+| NFR-02 | Credential safety | Passwords use Argon2 + `PASSWORD_PEPPER`; refresh tokens are SHA-256 hashed in DB and stored in `httpOnly` cookies. |
+| NFR-03 | CORS | `CORSMiddleware` restricts origins to `CORS_ORIGINS` env var with `allow_credentials=True`. |
+| NFR-04 | Error handling | Consistent JSON error responses; no stack traces or secrets exposed to clients. |
+| NFR-05 | Auditability | Security and admin actions are persisted in `audit_logs` with IP, browser, and timestamp. |
+| NFR-06 | Persistence | Hosted PostgreSQL with Alembic migrations; survives Vercel serverless restarts. |
 
 ## 7. Acceptance criteria
 
-### MVP
-
-**AC-01 — Catalogue:** A valid book can be created and appears in the catalogue. An invalid required title is rejected with a validation message.
-
-**AC-02 — Copies:** A copy has a unique code and a clear status. Duplicate copy codes are rejected.
-
-**AC-03 — Issue:** Issuing an available copy to an active member creates one active loan with issue and due dates and marks the copy On Loan.
-
-**AC-04 — Duplicate issue prevention:** Attempting to issue the same copy again while its current loan is active is rejected and leaves the existing loan unchanged.
-
-**AC-05 — Return:** Returning an active loan stores the return date, closes the loan, and makes the copy Available unless it is marked for maintenance.
-
-**AC-06 — Overdue:** An active loan past its due date appears in the overdue list; a returned loan does not remain overdue.
-
-**AC-07 — Health/docs:** The health endpoint returns a successful status, and API docs describe the available MVP endpoints.
-
-### Beta
-
-**AC-08 — Role enforcement:** Member requests to catalogue-management or circulation-staff endpoints are rejected by the API.
-
-**AC-09 — Member privacy:** Member A cannot retrieve Member B's personal loan history by changing an identifier.
-
-**AC-10 — Borrow request:** A Member can submit an eligible request and a Librarian can approve or reject it; invalid state transitions are rejected.
-
-**AC-11 — Admin controls:** Only an Admin can change account roles or borrowing-policy settings.
-
-**AC-12 — Deployment:** The deployed application uses persistent storage, HTTPS, and environment-based secrets.
-
-### Future Phase
-
-**AC-13 — Provider verification:** A successful browser redirect alone cannot mark a payment as paid; the backend verifies provider status.
-
-**AC-14 — Duplicate callbacks:** Replaying the same provider callback does not create a duplicate successful transaction.
-
-**AC-15 — Safe storage:** Payment records contain provider references and payment metadata only, not raw card or banking credentials.
-
-## 8. Status codes and error behavior
-
-| Case | Expected status |
-|---|---:|
-| Resource created | `201 Created` |
-| Successful read/update | `200 OK` |
-| Successful deletion with no response body | `204 No Content` |
-| Invalid request data | `422 Unprocessable Entity` |
-| Resource not found or private resource is not visible to caller | `404 Not Found` |
-| Missing or invalid login credentials | `401 Unauthorized` |
-| Authenticated user lacks permission | `403 Forbidden` |
-| Duplicate unique record or conflicting circulation action | `409 Conflict` |
-| Unexpected server error | `500 Internal Server Error` with generic response |
-
-Exact responses should remain consistent across endpoints. Sensitive implementation details should be logged server-side, not returned to clients.
-
-## 9. Traceability
-
-| Story | Requirements | Release |
-|---|---|---|
-| US-01 | FR-01–FR-03 | MVP |
-| US-02 | FR-04–FR-06 | MVP |
-| US-03 | FR-07 | MVP |
-| US-04 | FR-08 | MVP |
-| US-05 | FR-09 | MVP |
-| US-06 | FR-10–FR-11 | MVP |
-| US-07 | FR-12–FR-13 | MVP |
-| US-08 | FR-14–FR-18 | Beta |
-| US-09–US-10 | FR-21–FR-23 | Beta |
-| US-11 | FR-19–FR-20, FR-23 | Beta |
-| US-12 | FR-24–FR-25 | Beta |
-| US-13 | FR-26–FR-27 | Beta |
-| US-14 | NFR-06–NFR-11 | Beta |
-| US-15–US-17 | FR-28–FR-33, NFR-12–NFR-13 | Future Phase |
-
-## 10. Open decisions
-
-- Confirm loan duration, Student/Teacher limits, renewal rules, and reservation expiry.
-- Decide whether a member request reserves a copy or is simply a request until staff approval.
-- Confirm how member accounts are created and recovered.
-- Select the production database and deployment configuration.
-- Decide whether fines exist; if yes, define amount calculation, waiver authority, and dispute process.
-- Select payment provider, currency, supported payment methods, refunds, and transaction reconciliation before starting the Future Phase.
+- **AC-01 (Auth & JWT):** Register/login returns ≤15-min JWT + `httpOnly` refresh cookie; missing, tampered, or expired tokens return `401`.
+- **AC-02 (Refresh & Logout):** Refresh rotates token; logout revokes session so subsequent requests with that token or refresh cookie return `401`.
+- **AC-03 (Password & Lockout):** Password change requires current password; 5 failed logins trigger `429` lockout.
+- **AC-04 (RBAC & Safety):** Members receive `403` on admin/librarian routes and other members' borrowings; admins cannot change own role or ban another admin; banned users receive `403` on next request.
+- **AC-05 (Groups):** Group permissions (`create`, `update`, `assign`) and owner-only actions (rename/delete/manage members) are enforced server-side.
+- **AC-06 (Admin & Exports):** Overview stats, user search/filter/detail, ban/unban, moderation, audit log, security view, and filtered CSV exports all function end-to-end.

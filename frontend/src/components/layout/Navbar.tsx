@@ -231,6 +231,34 @@ export function Navbar({ path, profile, menuOpen, onNavigate, onToggleMenu, them
             </button>
           )}
 
+          {/* Shared Reading Groups */}
+          {profile && (
+            <button
+              type="button"
+              className={path === '/groups' ? 'nav-link paradise-nav-link active' : 'nav-link paradise-nav-link'}
+              onClick={() => {
+                onNavigate('/groups')
+                if (menuOpen) onToggleMenu()
+              }}
+            >
+              Groups
+            </button>
+          )}
+
+          {/* Admin Control Center */}
+          {profile?.role === 'admin' && (
+            <button
+              type="button"
+              className={path.startsWith('/admin') ? 'nav-link paradise-nav-link active' : 'nav-link paradise-nav-link'}
+              onClick={() => {
+                onNavigate('/admin')
+                if (menuOpen) onToggleMenu()
+              }}
+            >
+              Admin
+            </button>
+          )}
+
           {/* Guest About */}
           {!profile && (
             <button

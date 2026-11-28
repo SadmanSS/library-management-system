@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { deleteAvatar, getUserSessions, logout, updateProfile, uploadAvatar } from '../../services/api'
+import { changePassword, deleteAvatar, getUserSessions, logout, revokeUserSession, updateProfile, uploadAvatar } from '../../services/api'
 import type { Profile as ProfileData, Route, UserSession } from '../../types'
 import { getClientDeviceInfo } from '../../utils/deviceDetection'
 import { useBodyScrollLock } from '../../utils/useBodyScrollLock'
@@ -122,8 +122,22 @@ export function Profile({ profile, onProfileUpdated, onLogout }: Props) {
   const [sessionActionLoading, setSessionActionLoading] = useState<string | null>(null)
   const [logoutScopeToConfirm, setLogoutScopeToConfirm] = useState<'local' | 'others' | 'global' | null>(null)
 
+  // Password change state
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [passwordMessage, setPasswordMessage] = useState('')
+  const [passwordError, setPasswordError] = useState('')
+  const [changingPassword, setChangingPassword] = useState(false)
+
   useBodyScrollLock(showPhotoModal || Boolean(logoutScopeToConfirm))
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    setFullName(profile.full_name ?? '')
+    setPhone(profile.phone ?? '')
+    setAvatarUrl(profile.avatar_url ?? '')
+  }, [profile.full_name, profile.phone, profile.avatar_url])
 
   const roleLabels: Record<string, { title: string; badge: string; desc: string }> = {
     admin: {
@@ -455,6 +469,72 @@ export function Profile({ profile, onProfileUpdated, onLogout }: Props) {
               </button>
             </div>
           </form>
+
+          <form
+            className="profile-form"
+            style={{ marginTop: '2rem', paddingTop: '1.5rem', borderTop: '1px solid var(--border-color, #e5e7eb)' }}
+            onSubmit={async (e) => {
+              e.preventDefault()
+              setPasswordError('')
+              setPasswordMessage('')
+              if (newPassword !== confirmPassword) {
+                setPasswordError('New password and confirmation do not match.')
+                return
+              }
+              setChangingPassword(true)
+              try {
+                const res = await changePassword(currentPassword, newPassword)
+                setPasswordMessage(res.message)
+                setCurrentPassword('')
+                setNewPassword('')
+                setConfirmPassword('')
+                const updatedSessions = await getUserSessions()
+                setSessions(updatedSessions)
+              } catch (err) {
+                setPasswordError(err instanceof Error ? err.message : 'Unable to change password.')
+              } finally {
+                setChangingPassword(false)
+              }
+            }}
+          >
+            <h3>Change Password</h3>
+            {passwordError && <p className="form-error" role="alert">{passwordError}</p>}
+            {passwordMessage && <p className="form-success" role="status">{passwordMessage}</p>}
+            <label className="form-field">
+              <span>Current Password</span>
+              <input
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                required
+              />
+            </label>
+            <label className="form-field">
+              <span>New Password (8+ chars, letters &amp; numbers)</span>
+              <input
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                minLength={8}
+                required
+              />
+            </label>
+            <label className="form-field">
+              <span>Confirm New Password</span>
+              <input
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                minLength={8}
+                required
+              />
+            </label>
+            <div className="profile-actions">
+              <button type="submit" className="editorial-btn-secondary" disabled={changingPassword}>
+                {changingPassword ? 'Updating password...' : 'Update Password'}
+              </button>
+            </div>
+          </form>
         </div>
 
         {/* Right Column: Account Sessions -> Active Sessions */}
@@ -576,6 +656,23 @@ export function Profile({ profile, onProfileUpdated, onLogout }: Props) {
                           </span>
                         </div>
                         <span className="session-status-subtle">Logged In</span>
+                        <button
+                          type="button"
+                          className="editorial-btn-secondary"
+                          style={{ marginLeft: '0.5rem', padding: '0.25rem 0.6rem', fontSize: '0.75rem' }}
+                          disabled={sessionActionLoading === s.id}
+                          onClick={async () => {
+                            setSessionActionLoading(s.id)
+                            try {
+                              await revokeUserSession(s.id)
+                              setSessions((cur) => cur.filter((item) => item.id !== s.id))
+                            } finally {
+                              setSessionActionLoading(null)
+                            }
+                          }}
+                        >
+                          Revoke
+                        </button>
                       </div>
                       <div className="session-meta-row">
                         <span className="session-os-tag">{s.os}</span>
